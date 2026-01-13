@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Ứng dụng AI Bạn của nhà nông</title>
+<!-- TensorFlow & Teachable Machine -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.9.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+<style>
+  body{font-family:Arial,Helvetica,sans-serif;background:linear-gradient(135deg,#f1f8e9,#c8e6c9);padding:14px;text-align:center}
+  h1{color:#1b5e20;margin:6px 0 10px;font-size:22px}
+  video,img{width:94%;max-width:420px;border-radius:12px;border:3px solid #4caf50;margin:8px auto;display:block}
+  .row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+  button{display:block;margin:8px auto;padding:12px 18px;font-size:18px;border-radius:10px;border:none;background:#43a047;color:#fff;cursor:pointer;width:90%;max-width:420px}
+  button.secondary{background:#fff;color:#2e7d32;border:2px solid #4caf50}
+  button.small{width:48%;padding:10px 12px}
+  button:disabled{background:#ccc;color:#666;cursor:not-allowed}
+  #result{margin-top:12px;font-size:18px;font-weight:700;color:#1b5e20}
+  #details{display:none;background:#fff;margin:14px auto;padding:12px;border-radius:10px;max-width:420px;text-align:left;box-shadow:0 2px 8px rgba(0,0,0,0.12)}
+  #details h3{color:#2e7d32;margin-bottom:8px;text-align:center}
+  #details p{margin:6px 0;font-size:15px;color:#2e2e2e}
+  .hint{font-size:13px;color:#4b6b4b;margin-top:6px}
+</style>
+</head>
+
+<body>
+  <h1>🌾 Ứng dụng AI Bạn của nhà nông</h1>
+  <video id="webcam" autoplay playsinline muted></video>
+  <img id="preview" style="display:none" alt="Ảnh chụp">
+
+  <div class="row" style="margin-top:8px">
+    <button id="startBtn">📷 Bật camera (trước)</button>
+    <button id="switchBtn" class="secondary small" disabled>🔄 Đổi camera</button>
+  </div>
+  <div class="row">
+    <button id="captureBtn" disabled>🖼️ Chụp ảnh</button>
+    <button id="analyzeBtn" disabled>🤖 Phân tích ảnh</button>
+  </div>
+  <div class="row">
+    <button id="detailsBtn" disabled>📖 Xem chi tiết</button>
+    <button id="speakBtn" disabled>🔊 Nghe lại</button>
+  </div>
+  <div id="result">Chưa có dữ liệu.</div>
+
+  <div id="details">
+    <h3>📘 Thông tin chi tiết</h3>
+    <p><b>Biểu hiện:</b> <span id="symptoms"></span></p>
+    <p><b>Nguyên nhân:</b> <span id="causes"></span></p>
+    <p><b>Phòng bệnh:</b> <span id="prevention"></span></p>
+    <p><b>Chăm sóc:</b> <span id="care"></span></p>
+    <p><b>Điều trị:</b> <span id="treatment"></span></p>
+  </div>
+
+<script>
+/* ---------------- CONFIG ---------------- */
+const MODEL_URL = "https://teachablemachine.withgoogle.com/models/vLg4I0b42/";
+let model = null, stream = null, devices = [], currentDeviceId = null;
+let lastClassName = null;
+let selectedVoice = null;
+let isAnalyzing = false;
+
+/* ---------------- DỮ LIỆU BỆNH ---------------- */
+const diseaseDetails = {
+  "Bệnh khô vằn": {
+    symptoms: "Vết loang xám tro trên bẹ lá và thân, dạng đám mây; vết bệnh lan từ gốc lên bắp làm lá vàng khô và cây bị chết; khi ẩm, trên vết bệnh có lớp sợi nấm màu trắng.",
+    causes: "Do nấm Rhizoctonia solani Kuhn. Nấm tồn tại trên tàn dư cây bệnh và trong đất (hạch nấm). Phát triển mạnh khi ẩm ướt, nhiệt độ 25–30°C; cũng liên quan đến bón đạm quá nhiều và mật độ trồng dày.",
+    prevention: "Chọn giống ít nhiễm, gieo đúng thời vụ, mật độ phù hợp; vệ sinh đồng ruộng, tiêu hủy tàn dư cây bệnh; xử lý hạt giống trước khi gieo.",
+    care: "Giữ ruộng thông thoáng, không bón thừa đạm, xử lý hạt, sử dụng chế phẩm Trichoderma để ức chế nấm.",
+    treatment: "Phun thuốc khuyến cáo như Anvil 5SC, Azotide, Tilt Super 300EC, hoặc Evitin 50SC theo hướng dẫn."
+  },
+
+  "Bệnh đốm lá lớn": {
+    symptoms: "Xuất hiện đốm bầu dục/hình thoi trên lá, từ nâu nhạt đến nâu đậm; đốm có thể dài 10–15 cm, giữa đốm xám tro; nặng làm lá khô cháy.",
+    causes: "Do nấm Exserohilum turcicum; phát triển mạnh khi thời tiết nóng ẩm, mưa nhiều; lây lan qua gió và nước mưa.",
+    prevention: "Chọn giống kháng, luân canh, dọn tàn dư cây bệnh, bón phân cân đối.",
+    care: "Giảm đạm, tăng kali, sử dụng chế phẩm sinh học để tăng sức đề kháng.",
+    treatment: "Phun thuốc đặc trị như Daconil, Score hoặc Tilt theo hướng dẫn."
+  },
+
+  "Bệnh phấn đen": {
+    symptoms: "Xuất hiện các nốt u sưng trắng trên bẹ lá, thân, bắp; u phình to rồi bên trong có bột đen (bào tử). Khi bóp vết bệnh bột đen vỡ ra, làm dị dạng và thối bộ phận nhiễm.",
+    causes: "Do nấm Ustilago maydis hoặc Ustilago zeae; nấm tồn tại trên hạt giống, tàn dư cây bệnh; phát tán qua gió/nước/vết thương cơ giới.",
+    prevention: "Luân canh, xử lý hạt giống, dọn tàn dư cây bệnh, bón phân cân đối, hạn chế đạm.",
+    care: "Cắt bỏ và tiêu hủy phần bị bệnh, bón kali và hữu cơ để tăng sức khỏe cây.",
+    treatment: "Phun chế phẩm sinh học (Antafungal) hoặc thuốc chứa tebuconazole, propiconazole, hexaconazole; kết hợp Trichoderma."
+  },
+
+  "Cây ngô khỏe": {
+    symptoms: "Lá xanh bóng, không có đốm bệnh hay phấn phủ.",
+    causes: "Điều kiện sinh trưởng tốt, dinh dưỡng và độ ẩm cân đối.",
+    prevention: "Duy trì tưới bón hợp lý, phòng bệnh định kỳ.",
+    care: "Giữ ruộng thông thoáng, bón phân cân đối.",
+    treatment: "Không cần xử lý thêm."
+  },
+
+  "Bệnh gỉ sắt": {
+    symptoms: "Bệnh xuất hiện chủ yếu trên phiến lá và bẹ lá. Vết bệnh là những ổ nhỏ li ti, ban đầu màu vàng nhạt, sau chuyển sang đỏ nâu giống màu gỉ sắt. Các ổ bệnh mọc chi chít, kéo dài theo gân lá; khi chạm tay thấy bụi phấn nâu đỏ. Khi bệnh nặng, lá khô cháy từng mảng, cây còi cọc, bắp nhỏ, giảm năng suất rõ rệt.",
+    causes: "Do nấm Puccinia maydis (hoặc Puccinia spp.). Nấm tồn tại trong tàn dư cây bệnh và ký chủ phụ như chua me đất; phát tán nhờ gió và nước mưa. Phát triển mạnh trong điều kiện mát ẩm, nhiệt độ khoảng 17–18°C.",
+    prevention: "Gieo trồng đúng thời vụ; không trồng quá dày; bón phân cân đối, giảm đạm tăng kali; vệ sinh đồng ruộng, tiêu hủy tàn dư cây bệnh; luân canh cây trồng.",
+    care: "Giữ ruộng thông thoáng, hạn chế ẩm độ cao kéo dài; xử lý đất bằng Trichoderma để giảm nguồn nấm tồn dư.",
+    treatment: "Phun thuốc BVTV chứa Propiconazole, Hexaconazole, Difenoconazole hoặc Mancozeb; luân phiên hoạt chất để tránh kháng thuốc."
+  },
+
+  "Sâu keo mùa thu": {
+    symptoms: "Sâu non gây hại từ giai đoạn 2–3 lá đến trỗ cờ. Lá bị cạo trắng, rách nham nhở, có lỗ thủng dài theo gân lá; trong nõn có nhiều phân sâu màu đen. Sâu tuổi lớn ăn mạnh, có thể cắn phá bắp non, gây giảm năng suất nghiêm trọng.",
+    causes: "Do sâu keo mùa thu Spodoptera frugiperda, thuộc bộ Cánh vảy. Sâu trưởng thành là bướm đêm có khả năng bay xa; vòng đời gồm trứng – sâu non – nhộng – trưởng thành.",
+    prevention: "Gieo trồng đúng thời vụ; vệ sinh đồng ruộng; luân canh cây trồng; trồng mật độ hợp lý; bón phân cân đối, hạn chế đạm.",
+    care: "Thăm đồng thường xuyên từ giai đoạn 2–7 lá; ngắt bỏ ổ trứng và sâu non tuổi nhỏ; sử dụng thiên địch và chế phẩm sinh học như BT, nấm xanh, nấm trắng.",
+    treatment: "Chỉ phun thuốc khi sâu còn tuổi nhỏ (1–3) với các hoạt chất như Emamectin benzoate, Spinetoram, Chlorantraniliprole; phun tập trung vào nõn lá."
+  }
+};
+/* ----- tên nhãn/label -> tên hiển thị tiếng Việt ----- */
+const nameMap = {
+  "BENH_KHO_VAN": "Bệnh khô vằn",
+  "BENH_DOM_LA_LON": "Bệnh đốm lá lớn",
+  "BENH_PHAN_DEN": "Bệnh phấn đen",
+  "CAY_NGO_KHOE": "Cây ngô khỏe",
+  "BENH_GI_SAT": "Bệnh gỉ sắt",
+  "SAU_KEO": "Sâu keo mùa thu"
+};
+
+/* -------- elements -------- */
+const videoEl = document.getElementById('webcam');
+const previewEl = document.getElementById('preview');
+const startBtn = document.getElementById('startBtn');
+const switchBtn = document.getElementById('switchBtn');
+const captureBtn = document.getElementById('captureBtn');
+const analyzeBtn = document.getElementById('analyzeBtn');
+const detailsBtn = document.getElementById('detailsBtn');
+const speakBtn = document.getElementById('speakBtn');
+const resultDiv = document.getElementById('result');
+const detailsDiv = document.getElementById('details');
+const symptomsEl = document.getElementById('symptoms');
+const causesEl = document.getElementById('causes');
+const preventionEl = document.getElementById('prevention');
+const careEl = document.getElementById('care');
+const treatmentEl = document.getElementById('treatment');
+
+/* -------- TTS voice selection (try to choose Vietnamese female) -------- */
+function chooseVoice() {
+  const voices = speechSynthesis.getVoices();
+  if (!voices || voices.length === 0) return null;
+  let candidate = voices.find(v => v.lang && v.lang.toLowerCase().startsWith('vi'));
+  if (!candidate) {
+    candidate = voices.find(v => /female|woman|vi|vietnam|google/i.test(v.name));
+  }
+  return candidate || voices[0];
+}
+
+function speak(text) {
+  if (!('speechSynthesis' in window)) return;
+  if (!selectedVoice) {
+    selectedVoice = chooseVoice();
+  }
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'vi-VN';
+    u.rate = 0.95;
+    u.pitch = 1.05;
+    if (selectedVoice) u.voice = selectedVoice;
+    window.speechSynthesis.speak(u);
+  } catch (e) {
+    console.warn('TTS error', e);
+  }
+}
+
+/* -------- normalize / fuzzy match labels -------- */
+function normalizeLabel(s) {
+  if (!s) return '';
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g,'')
+    .replace(/[^A-Za-z0-9\s_-]/g,'')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g,'_');
+}
+
+function findClosestName(label) {
+  if (!label) return null;
+  const n = normalizeLabel(label);
+
+  // try nameMap keys
+  for (const k in nameMap) {
+    if (n === k || n.includes(k) || k.includes(n)) return nameMap[k];
+  }
+
+  // try diseaseDetails keys
+  for (const k in diseaseDetails) {
+    const nk = normalizeLabel(k);
+    if (nk === n || nk.includes(n) || n.includes(nk)) return k;
+  }
+
+  return null;
+}
+
+/* -------- load model -------- */
+async function loadModel() {
+  resultDiv.innerText = '⏳ Đang tải mô hình...';
+  await tf.ready();
+  try {
+    model = await tmImage.load(
+      MODEL_URL + 'model.json',
+      MODEL_URL + 'metadata.json'
+    );
+    resultDiv.innerText = '✅ Mô hình sẵn sàng. Nhấn "Bật camera".';
+    speechSynthesis.getVoices();
+  } catch (e) {
+    console.error('Load model failed', e);
+    resultDiv.innerText = '❌ Lỗi tải mô hình';
+  }
+}
+loadModel();
+
+/* -------- enumerate devices -------- */
+async function enumerateDevices() {
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    devices = all.filter(d => d.kind === 'videoinput');
+    switchBtn.disabled = devices.length < 2;
+  } catch (e) {
+    devices = [];
+    switchBtn.disabled = true;
+  }
+}
+
+/* -------- start camera (default front) -------- */
+async function startCamera(preferFront = true) {
+  try {
+    await enumerateDevices();
+    let constraints;
+
+    if (devices.length > 0) {
+      const front =
+        devices.find(d => /front|user/i.test(d.label)) ||
+        devices.find(d => /front|user/i.test(d.deviceId));
+
+      if (preferFront && front) {
+        currentDeviceId = front.deviceId;
+        constraints = { video: { deviceId: { exact: currentDeviceId } } };
+      } else {
+        constraints = { video: { facingMode: { exact: 'user' } } };
+      }
+    } else {
+      constraints = { video: { facingMode: { exact: 'user' } } };
+    }
+
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia(constraints);
+    videoEl.srcObject = stream;
+
+    await new Promise(res => {
+      const check = () => {
+        if (videoEl.videoWidth && videoEl.videoHeight) res();
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+
+    captureBtn.disabled = false;
+    analyzeBtn.disabled = true;
+    detailsBtn.disabled = true;
+    speakBtn.disabled = true;
+    startBtn.disabled = true;
+
+    resultDiv.innerText = '📸 Camera đã bật. Hãy chụp ảnh để phân tích.';
+    speak('Camera đã bật. Hãy chụp ảnh lá để phân tích.');
+
+    await enumerateDevices();
+  } catch (e) {
+    console.error('startCamera error', e);
+    alert('⚠️ Không thể bật camera. Hãy cấp quyền camera.');
+    resultDiv.innerText = '❌ Không thể bật camera';
+  }
+}
+
+/* -------- switch camera (cycle) -------- */
+async function switchCamera() {
+  if (devices.length < 2) return;
+
+  const idx = devices.findIndex(d => d.deviceId === currentDeviceId);
+  const next = devices[(idx + 1) % devices.length] || devices[0];
+  currentDeviceId = next.deviceId;
+
+  try {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { deviceId: { exact: currentDeviceId } }
+    });
+    videoEl.srcObject = stream;
+
+    await new Promise(res => {
+      const check = () => {
+        if (videoEl.videoWidth && videoEl.videoHeight) res();
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+  } catch (e) {
+    console.warn('switchCamera failed', e);
+    await startCamera(false);
+  }
+}
+/* -------- capture image -------- */
+async function captureImage() {
+  if (!stream) {
+    alert('Chưa bật camera.');
+    return;
+  }
+
+  if (!videoEl.videoWidth || !videoEl.videoHeight) {
+    await new Promise(res => {
+      const check = () => {
+        if (videoEl.videoWidth && videoEl.videoHeight) res();
+        else requestAnimationFrame(check);
+      };
+      check();
+    });
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = videoEl.videoWidth;
+  canvas.height = videoEl.videoHeight;
+  canvas.getContext('2d').drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+
+  previewEl.src = canvas.toDataURL('image/jpeg', 0.9);
+  previewEl.style.display = 'block';
+
+  analyzeBtn.disabled = false;
+  detailsBtn.disabled = true;
+  speakBtn.disabled = true;
+
+  resultDiv.innerText = '🖼️ Ảnh đã chụp. Nhấn Phân tích.';
+  selectedVoice = chooseVoice();
+}
+
+/* -------- analyze image with model (FIX LỖI LẦN 2) -------- */
+async function analyzeImage() {
+  if (!model) {
+    alert('Mô hình chưa sẵn sàng.');
+    return;
+  }
+  if (!previewEl.src) {
+    alert('Bạn cần chụp ảnh trước.');
+    return;
+  }
+  if (isAnalyzing) return;
+
+  isAnalyzing = true;
+  analyzeBtn.disabled = true;
+  resultDiv.innerText = '🔍 Đang phân tích...';
+
+  try {
+    await new Promise(res => (previewEl.complete ? res() : previewEl.onload = res));
+
+    await tf.nextFrame();
+
+    const preds = await tf.tidy(() => model.predict(previewEl));
+    if (!Array.isArray(preds) || preds.length === 0) {
+      throw new Error('No predictions');
+    }
+
+    preds.sort((a, b) => b.probability - a.probability);
+    const top = preds[0];
+
+    const raw = String(top.className || '');
+    const found = findClosestName(raw);
+    const name = found || raw.trim() || 'Không xác định';
+    const conf = (top.probability * 100).toFixed(1);
+
+    resultDiv.innerText = `Kết luận: ${name} (${conf}%)`;
+    speak(`Kết luận: ${name}. Độ tin cậy ${conf} phần trăm.`);
+
+    lastClassName = name;
+
+    const ok = populateDetails(name);
+    detailsBtn.disabled = !ok;
+    speakBtn.disabled = !ok;
+  } catch (e) {
+    console.error('analyzeImage error', e);
+    resultDiv.innerText = '❌ Lỗi khi phân tích';
+    speak('Lỗi khi phân tích ảnh. Vui lòng thử lại.');
+  } finally {
+    tf.engine().disposeVariables();
+    isAnalyzing = false;
+    analyzeBtn.disabled = false;
+  }
+}
+
+/* -------- populate details -------- */
+function populateDetails(name) {
+  let info = diseaseDetails[name];
+  if (!info) {
+    const fb = findClosestName(name);
+    if (fb) info = diseaseDetails[fb];
+  }
+  if (!info) {
+    symptomsEl.textContent = '';
+    causesEl.textContent = '';
+    preventionEl.textContent = '';
+    careEl.textContent = '';
+    treatmentEl.textContent = '';
+    return false;
+  }
+
+  symptomsEl.textContent = info.symptoms;
+  causesEl.textContent = info.causes;
+  preventionEl.textContent = info.prevention;
+  careEl.textContent = info.care;
+  treatmentEl.textContent = info.treatment;
+  return true;
+}
+
+/* -------- details button -------- */
+detailsBtn.addEventListener('click', () => {
+  if (!lastClassName) {
+    alert('Bạn chưa phân tích ảnh.');
+    return;
+  }
+  const ok = populateDetails(lastClassName);
+  if (!ok) {
+    alert('Chưa có thông tin chi tiết.');
+    return;
+  }
+
+  detailsDiv.style.display =
+    detailsDiv.style.display === 'block' ? 'none' : 'block';
+
+  if (detailsDiv.style.display === 'block') {
+    const info =
+      diseaseDetails[lastClassName] ||
+      diseaseDetails[findClosestName(lastClassName)];
+    if (info) {
+      const text =
+        `Biểu hiện: ${info.symptoms}. ` +
+        `Nguyên nhân: ${info.causes}. ` +
+        `Cách phòng bệnh: ${info.prevention}. ` +
+        `Chăm sóc: ${info.care}. ` +
+        `Điều trị: ${info.treatment}.`;
+      speak(text);
+    }
+  }
+});
+
+/* -------- speak button -------- */
+speakBtn.addEventListener('click', () => {
+  if (!lastClassName) {
+    alert('Chưa có kết quả phân tích.');
+    return;
+  }
+  const info =
+    diseaseDetails[lastClassName] ||
+    diseaseDetails[findClosestName(lastClassName)];
+  if (!info) {
+    alert('Không có thông tin chi tiết.');
+    return;
+  }
+  const text =
+    `Biểu hiện: ${info.symptoms}. ` +
+    `Nguyên nhân: ${info.causes}. ` +
+    `Cách phòng bệnh: ${info.prevention}. ` +
+    `Chăm sóc: ${info.care}. ` +
+    `Điều trị: ${info.treatment}.`;
+  speak(text);
+});
+
+/* -------- button wiring -------- */
+startBtn.addEventListener('click', () => startCamera(true));
+switchBtn.addEventListener('click', () => switchCamera());
+captureBtn.addEventListener('click', () => captureImage());
+analyzeBtn.addEventListener('click', () => analyzeImage());
+
+/* -------- init -------- */
+(function init() {
+  captureBtn.disabled = true;
+  analyzeBtn.disabled = true;
+  detailsBtn.disabled = true;
+  speakBtn.disabled = true;
+  switchBtn.disabled = true;
+
+  enumerateDevices();
+  speechSynthesis.getVoices();
+})();
+</script>
+</body>
+</html>
